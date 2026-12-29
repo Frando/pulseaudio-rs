@@ -5,7 +5,6 @@ use super::CommandReply;
 use crate::protocol::{port_info::*, *};
 
 use bitflags::bitflags;
-use enum_primitive_derive::Primitive;
 
 bitflags! {
     /// Sink configuration flags.
@@ -42,7 +41,8 @@ bitflags! {
 }
 
 /// The state of a sink.
-#[derive(Default, Debug, Copy, Clone, Eq, PartialEq, Primitive)]
+#[derive(Default, Debug, Copy, Clone, Eq, PartialEq)]
+#[repr(u32)]
 pub enum SinkState {
     /// Sink is playing samples: The sink is used by at least one non-paused input.
     Running = 0,
@@ -52,6 +52,34 @@ pub enum SinkState {
     // FIXME: Is this what pasuspender uses?
     #[default]
     Suspended = 2,
+    /// The sink is being created: `PA_SINK_INIT`, -2 as an i32 on the wire.
+    Init = 0xFFFF_FFFE,
+    /// The sink is going away or has failed: `PA_SINK_UNLINKED`, -3 as an i32 on the wire.
+    ///
+    /// PipeWire's PulseAudio server reports a node in its error state as unlinked.
+    Unlinked = 0xFFFF_FFFD,
+    /// The state is invalid: `PA_SINK_INVALID_STATE`, -1 as an i32 on the wire.
+    Invalid = 0xFFFF_FFFF,
+}
+
+// The server sends the states below zero as an i32 in a u32 field, which the derive does not take.
+impl num_traits::FromPrimitive for SinkState {
+    fn from_i64(n: i64) -> Option<Self> {
+        Self::from_u64(u64::from(i32::try_from(n).ok()?.cast_unsigned()))
+    }
+
+    fn from_u64(n: u64) -> Option<Self> {
+        [
+            Self::Running,
+            Self::Idle,
+            Self::Suspended,
+            Self::Init,
+            Self::Unlinked,
+            Self::Invalid,
+        ]
+        .into_iter()
+        .find(|state| *state as u64 == n)
+    }
 }
 
 /// A sink connected to a PulseAudio server.
@@ -438,5 +466,22 @@ mod integration_tests {
         assert!(!info_list.is_empty());
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod state_tests {
+    use num_traits::FromPrimitive;
+
+    use super::*;
+
+    #[test]
+    fn sink_states_below_zero_are_read() {
+        assert_eq!(SinkState::from_u32(0xFFFF_FFFD), Some(SinkState::Unlinked));
+        assert_eq!(SinkState::from_i32(-2), Some(SinkState::Init));
+        assert_eq!(SinkState::from_u32(0xFFFF_FFFF), Some(SinkState::Invalid));
+        assert_eq!(SinkState::from_u32(1), Some(SinkState::Idle));
+        assert_eq!(SinkState::from_u32(3), None);
+        assert_eq!(SinkState::Unlinked as u32, 0xFFFF_FFFD);
     }
 }
