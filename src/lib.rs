@@ -58,24 +58,39 @@ pub fn socket_path_from_env() -> Option<PathBuf> {
     None
 }
 
+/// The length of an authentication cookie in the protocol.
+pub const COOKIE_LENGTH: usize = 256;
+
 /// Attempts to find the authentication cookie from the environment, checking
 /// the following locations in order:
 ///
 ///   - $PULSE_COOKIE
+///   - $XDG_CONFIG_HOME/pulse/cookie
 ///   - $HOME/.config/pulse/cookie
 ///   - $HOME/.pulse-cookie
+///
+/// Returns the first that can be read and is [`COOKIE_LENGTH`] bytes long.
 pub fn cookie_path_from_env() -> Option<PathBuf> {
     #[allow(deprecated)]
-    let home = std::env::home_dir()?;
+    let home = std::env::home_dir();
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let in_home = |path| home.as_ref().map(|home| home.join(path));
 
-    let mut paths = std::env::var("PULSE_COOKIE")
-        .ok()
-        .map(PathBuf::from)
-        .into_iter()
-        .chain(std::iter::once(home.join(".config/pulse/cookie")))
-        .chain(std::iter::once(home.join(".pulse-cookie")));
-
-    paths.find(|path| path.exists())
+    let paths = [
+        var("PULSE_COOKIE"),
+        var("XDG_CONFIG_HOME").map(|dir| dir.join("pulse/cookie")),
+        in_home(".config/pulse/cookie"),
+        in_home(".pulse-cookie"),
+    ];
+    paths.into_iter().flatten().find(|path| {
+        let found = std::fs::read(path).map(|cookie| cookie.len());
+        match &found {
+            Ok(COOKIE_LENGTH) => {}
+            Ok(length) => log::debug!("{}: a cookie of {length} bytes", path.display()),
+            Err(err) => log::debug!("{}: no cookie: {err}", path.display()),
+        }
+        matches!(found, Ok(COOKIE_LENGTH))
+    })
 }
 
 #[cfg(test)]
