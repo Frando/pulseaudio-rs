@@ -95,7 +95,14 @@ impl Client {
         let protocol_version;
         {
             let mut reader = BufReader::new(&mut socket);
-            let cookie = cookie.as_ref().map(AsRef::as_ref).unwrap_or(&[]).to_owned();
+            // Without a cookie libpulse sends zeros, and PipeWire accepts any of the right length.
+            let cookie = match cookie.as_ref() {
+                Some(cookie) => cookie.as_ref().to_owned(),
+                None => {
+                    log::debug!("no PulseAudio cookie, sending zeros");
+                    vec![0; super::COOKIE_LENGTH]
+                }
+            };
             let auth = protocol::AuthParams {
                 version: protocol::MAX_VERSION,
                 supports_shm: false,
